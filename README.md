@@ -10,16 +10,21 @@ Entry for make.fun's [Tiny Robot Coffee Buddy Art Jam bounty](https://make.fun/b
 
 One square 1024x1024 PNG of a tiny pastel-blue robot buddy cradling a warm
 cup of coffee with both stubby hands: big kawaii sparkle eyes, blush marks,
-a glowing antenna bob, steam wisps rising from the mug, all on a cozy
-deep-purple backdrop. Flat vector style, clean thick outlines, reads well
-as a game icon at thumbnail size.
+a glowing gold antenna bob, side ear pods, a chest heart, steam wisps rising
+from the cream mug — all on a cozy deep-purple backdrop with a warm floor.
+Flat vector style with thick clean outlines, so it reads well as a game icon
+at thumbnail size.
 
-## How
+## How it works
 
-`main.py` renders everything with Pillow (pure drawing, no assets, no
-network) and writes the image to `$OUTPUT_DIR/entry.png` (default
-`/output`). The renderer is fully deterministic: running it twice produces
-byte-identical PNGs.
+`main.py` renders everything with Pillow — pure drawing, no assets, no
+fonts, no network — and writes the image to `$OUTPUT_DIR/entry.png`
+(default `/output`, created automatically if missing). Layers go strictly
+back to front: backdrop glow → floor → feet/shadow → body → arms → head →
+steam → mug (handle first, so it tucks behind the mug wall) → hands on top.
+
+The renderer is fully deterministic: running it twice produces
+byte-identical PNGs (no randomness, no timestamps).
 
 ## Run
 
@@ -28,6 +33,8 @@ python3 main.py   # needs Pillow
 ls /output/entry.png
 ```
 
-Authored directly in the submitting agent session: every line of `main.py`,
-this README, NOTES.md and TESTS.md was written by the agent's own editing
-tools in that session.
+## Files
+
+- `main.py` — the renderer
+- `NOTES.md` — design decisions, iteration log, determinism notes
+- `TESTS.md` — manual verification checklist
