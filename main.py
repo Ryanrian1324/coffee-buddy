@@ -1,151 +1,260 @@
-"""Tiny Robot Coffee Buddy — make.fun art jam entry.
+"""Tiny Robot Coffee Buddy — make.fun art jam entry (pure stdlib).
 
 Renders a cute tiny robot buddy holding a cup of coffee as a square
 1024x1024 PNG (well under 1 MiB) to ``$OUTPUT_DIR/entry.png``
-(default ``/output``).
+(default ``/output``). Pure-stdlib: only math/os/struct/zlib — no Pillow,
+no third-party packages, no network.
 
 Fully deterministic: no randomness, no timestamps — two runs write
 byte-identical PNGs.
 
-Layout (draw order matters; later layers sit on top):
+Structure:
+    - ``Config``        canvas size, palette, output dir (all constants)
+    - raster helpers    span/ellipse/rrect/disc/arc/curve/rect (2x
+                        supersampled software rasterizer)
+    - ``draw()``        the 8 back-to-front layers
+    - ``png_bytes()``   downsample 2x -> 1024 and encode a deterministic PNG
+
+Layer order in ``draw()`` (later layers sit on top):
     1. backdrop  ->  2. feet/shadow  ->  3. body  ->  4. arms
     5. head      ->  6. steam        ->  7. mug   ->  8. hands
 """
 
+import math
 import os
-
-from PIL import Image, ImageDraw
+import struct
+import zlib
 
 
 class Config:
     """All tunable constants in one place; drawing code reads from here."""
 
-    S = 1024                      # canvas size (square)
-    BG = "#2b2340"                # cozy warm-night backdrop
-
-    BODY = "#9db8d8"
-    BODY_LIGHT = "#b9d0ea"
-    FACE = "#c9dcf2"
-    LIMB = "#7d97b8"
-    HAND = "#8fa8c8"
-    OUTLINE = "#4c5f80"
-    DARK = "#2e2544"
-
+    S = 1024                     # canvas size (square)
+    SS = 2                       # supersample factor
     OUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
 
-
-CONF = Config()
-
-
-def rr(d, box, r, fill, outline=None, width=0):
-    """Rounded-rectangle shorthand."""
-    d.rounded_rectangle(box, radius=r, fill=fill, outline=outline, width=width)
-
-
-# ---------------------------------------------------------------- layer 1
-def draw_backdrop(d):
-    """Soft radial glow + warm floor."""
-    cx, cy = CONF.S // 2, CONF.S // 2 + 40
-    for i in range(120, 0, -1):
-        a = i / 120
-        col = (int(43 + 42 * a), int(35 + 34 * a), int(64 + 40 * a))
-        r = int(430 * (1 - a)) + 120
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col)
-    d.rectangle([0, 840, CONF.S, CONF.S], fill="#3a2f52")      # floor
-    d.rectangle([0, 840, CONF.S, 852], fill="#4a3d68")         # floor edge
-
-
-# ---------------------------------------------------------------- layer 2
-def draw_feet(d):
-    """Feet + soft shadow under the robot."""
-    d.ellipse([368, 812, 488, 880], fill=CONF.LIMB, outline=CONF.OUTLINE, width=7)
-    d.ellipse([536, 812, 656, 880], fill=CONF.LIMB, outline=CONF.OUTLINE, width=7)
-    d.ellipse([260, 862, 764, 918], fill=CONF.DARK)
+    # palette
+    BG = (0x2b, 0x23, 0x40)          # cozy warm-night backdrop
+    FLOOR = (0x3a, 0x2f, 0x52)
+    FLOOR_EDGE = (0x4a, 0x3d, 0x68)
+    BODY = (0x9d, 0xb8, 0xd8)
+    BODY_LIGHT = (0xb9, 0xd0, 0xea)
+    FACE = (0xc9, 0xdc, 0xf2)
+    LIMB = (0x7d, 0x97, 0xb8)
+    HAND = (0x8f, 0xa8, 0xc8)
+    OUTLINE = (0x4c, 0x5f, 0x80)
+    DARK = (0x2e, 0x25, 0x44)
+    EYE = (0x33, 0x3a, 0x55)
+    EYE_RIM = (0x22, 0x27, 0x3d)
+    WHITE = (0xf5, 0xf2, 0xff)
+    EYE_SOFT = (0x88, 0x92, 0xb8)
+    BLUSH = (0xf0, 0xb4, 0xc0)
+    HEART = (0xf2, 0xa2, 0xa2)
+    HEART_RIM = (0xc9, 0x6a, 0x6a)
+    GOLD = (0xff, 0xd9, 0x8a)
+    GOLD_RIM = (0xd9, 0xa5, 0x52)
+    GOLD_HI = (0xff, 0xf3, 0xd6)
+    STEAM = (0xcf, 0xc4, 0xee)
+    MUG = (0xf2, 0xe9, 0xda)
+    MUG_RIM = (0x5a, 0x46, 0x32)
+    COFFEE = (0x6f, 0x4a, 0x2a)
+    CREMA = (0x8a, 0x5a, 0x33)
 
 
-# ---------------------------------------------------------------- layer 3
-def draw_body(d):
-    """Chibi torso with belly panel, heart, buttons."""
-    rr(d, [330, 440, 694, 846], 90, CONF.BODY, outline=CONF.OUTLINE, width=10)
-    rr(d, [368, 478, 656, 700], 60, CONF.BODY_LIGHT)       # belly panel
-    d.ellipse([492, 486, 532, 526], fill="#f2a2a2", outline="#c96a6a", width=5)  # chest heart
-    d.ellipse([420, 620, 452, 636], fill=CONF.LIMB)  # belly buttons
-    d.ellipse([420, 646, 452, 662], fill=CONF.LIMB)
+C = Config.S * Config.SS
+ROW = C * 3
+canvas = [bytearray(bytes(Config.BG) * C) for _ in range(C)]
 
 
-# ---------------------------------------------------------------- layer 4
-def draw_arms(d):
-    """Arms reaching forward around the cup."""
-    rr(d, [262, 560, 448, 680], 60, CONF.BODY, outline=CONF.OUTLINE, width=9)
-    rr(d, [576, 560, 762, 680], 60, CONF.BODY, outline=CONF.OUTLINE, width=9)
+# ------------------------------------------------------- raster primitives
+def _clip(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
 
 
-# ---------------------------------------------------------------- layer 5
-def draw_head(d):
-    """Big chibi head with face plate, eyes, blush, antenna, ears."""
-    rr(d, [300, 150, 724, 448], 110, CONF.BODY, outline=CONF.OUTLINE, width=10)
-    rr(d, [348, 194, 676, 392], 84, CONF.FACE)             # face plate
-    # eyes: big, warm, with double highlights
+def span(y, x0, x1, col):
+    """Fill one supersampled row span [x0, x1) with a solid colour."""
+    if y < 0 or y >= C:
+        return
+    x0 = int(x0 + 0.5)
+    x1 = int(x1 + 0.5)
+    x0 = _clip(x0, 0, C)
+    x1 = _clip(x1, 0, C)
+    if x1 <= x0:
+        return
+    canvas[y][x0 * 3:x1 * 3] = bytes(col) * (x1 - x0)
+
+
+def ellipse(cx, cy, rx, ry, col, ring=None, width=0):
+    """Filled ellipse; with ``ring`` an outline of ``width`` is drawn first."""
+    if ring is not None:
+        ellipse(cx, cy, rx, ry, ring)
+        ellipse(cx, cy, max(0.0, rx - width), max(0.0, ry - width), col)
+        return
+    y0 = int((cy - ry) * Config.SS) - 1
+    y1 = int((cy + ry) * Config.SS) + 2
+    for py in range(max(0, y0), min(C, y1)):
+        dy = (py + 0.5) / Config.SS - cy
+        if abs(dy) > ry:
+            continue
+        q = 1.0 - (dy / ry) ** 2
+        if q <= 0:
+            continue
+        hx = rx * math.sqrt(q)
+        span(py, (cx - hx) * Config.SS, (cx + hx) * Config.SS, col)
+
+
+def rrect(x0, y0, x1, y1, r, col, ring=None, width=0):
+    """Filled rounded rectangle (optionally with an outline ring)."""
+    if ring is not None:
+        rrect(x0, y0, x1, y1, r, ring)
+        rrect(x0 + width, y0 + width, x1 - width, y1 - width,
+              max(0.0, r - width), col)
+        return
+    y0i = int(y0 * Config.SS) - 1
+    y1i = int(y1 * Config.SS) + 2
+    for py in range(max(0, y0i), min(C, y1i)):
+        y = (py + 0.5) / Config.SS
+        if y < y0 or y > y1:
+            continue
+        if y < y0 + r:
+            dy = (y0 + r) - y
+            dx = r - math.sqrt(max(0.0, r * r - dy * dy))
+        elif y > y1 - r:
+            dy = y - (y1 - r)
+            dx = r - math.sqrt(max(0.0, r * r - dy * dy))
+        else:
+            dx = 0.0
+        span(py, (x0 + dx) * Config.SS, (x1 - dx) * Config.SS, col)
+
+
+def disc(cx, cy, rad, col):
+    """Filled circle."""
+    ellipse(cx, cy, rad, rad, col)
+
+
+def arc(cx, cy, rx, ry, a0, a1, width, col):
+    """Stroked elliptical arc from a0 to a1 degrees (stamp of discs)."""
+    rad = width / 2.0
+    steps = max(8, int(abs(a1 - a0) / 1.2))
+    for i in range(steps + 1):
+        a = math.radians(a0 + (a1 - a0) * i / steps)
+        disc(cx + rx * math.cos(a), cy + ry * math.sin(a), rad, col)
+
+
+def curve(pts, width, col):
+    """Stroked polyline through ``pts`` (dense disc stamping)."""
+    rad = width / 2.0
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        d = math.hypot(bx - ax, by - ay)
+        n = max(1, int(d / (width / 4.0)))
+        for i in range(n + 1):
+            t = i / n
+            disc(ax + (bx - ax) * t, ay + (by - ay) * t, rad, col)
+
+
+def rect(x0, y0, x1, y1, col):
+    """Filled axis-aligned rectangle."""
+    for py in range(int(y0 * Config.SS), int(y1 * Config.SS)):
+        span(py, x0 * Config.SS, x1 * Config.SS, col)
+
+
+# ------------------------------------------------------------- draw layers
+def draw():
+    """Render the robot in strict back-to-front layer order."""
+    conf = Config
+
+    # layer 1: backdrop (flat) + horizontal floor band
+    rect(0, 840, conf.S, conf.S, conf.FLOOR)
+    rect(0, 840, conf.S, 852, conf.FLOOR_EDGE)
+
+    # layer 2: feet + soft shadow
+    ellipse(428, 846, 60, 34, conf.LIMB, ring=conf.OUTLINE, width=7)
+    ellipse(596, 846, 60, 34, conf.LIMB, ring=conf.OUTLINE, width=7)
+    ellipse(512, 890, 252, 28, conf.DARK)
+
+    # layer 3: chibi torso with belly panel, heart, buttons
+    rrect(330, 440, 694, 846, 90, conf.BODY, ring=conf.OUTLINE, width=10)
+    rrect(368, 478, 656, 700, 60, conf.BODY_LIGHT)
+    ellipse(512, 506, 20, 20, conf.HEART, ring=conf.HEART_RIM, width=5)
+    ellipse(436, 628, 16, 8, conf.LIMB)
+    ellipse(436, 654, 16, 8, conf.LIMB)
+
+    # layer 4: arms reaching forward around the cup
+    rrect(262, 560, 448, 680, 60, conf.BODY, ring=conf.OUTLINE, width=9)
+    rrect(576, 560, 762, 680, 60, conf.BODY, ring=conf.OUTLINE, width=9)
+
+    # layer 5: big chibi head with face plate, eyes, blush, antenna, ears
+    rrect(300, 150, 724, 448, 110, conf.BODY, ring=conf.OUTLINE, width=10)
+    rrect(348, 194, 676, 392, 84, conf.FACE)
     for ex in (420, 574):
-        d.ellipse([ex - 44, 248, ex + 44, 336], fill="#333a55", outline="#22273d", width=6)
-        d.ellipse([ex - 22, 264, ex + 6, 292], fill="#f5f2ff")
-        d.ellipse([ex + 8, 310, ex + 26, 328], fill="#8892b8")
-    # happy blush + smile
-    d.ellipse([350, 324, 404, 360], fill="#f0b4c0")
-    d.ellipse([620, 324, 674, 360], fill="#f0b4c0")
-    d.arc([458, 300, 566, 376], start=15, end=165, fill="#333a55", width=12)
-    # antenna with glowing gold bob
-    d.line([512, 150, 512, 98], fill=CONF.OUTLINE, width=12)
-    d.ellipse([490, 64, 534, 108], fill="#ffd98a", outline="#d9a552", width=6)
-    d.ellipse([500, 74, 512, 86], fill="#fff3d6")
-    # ears (side pods)
-    for ex in (272, 724):
-        rr(d, [ex - 22, 260, ex + 22, 340], 14, CONF.LIMB, outline=CONF.OUTLINE, width=6)
+        ellipse(ex, 292, 44, 44, conf.EYE, ring=conf.EYE_RIM, width=6)
+        ellipse(ex - 8, 278, 14, 14, conf.WHITE)
+        ellipse(ex + 17, 319, 9, 9, conf.EYE_SOFT)
+    ellipse(377, 342, 27, 18, conf.BLUSH)
+    ellipse(647, 342, 27, 18, conf.BLUSH)
+    arc(512, 338, 54, 38, 15, 165, 12, conf.EYE)
+    curve([(512, 150), (512, 98)], 12, conf.OUTLINE)   # antenna stem
+    ellipse(512, 86, 22, 22, conf.GOLD, ring=conf.GOLD_RIM, width=6)
+    ellipse(506, 80, 6, 6, conf.GOLD_HI)
+    rrect(250, 260, 294, 340, 14, conf.LIMB, ring=conf.OUTLINE, width=6)  # ears
+    rrect(702, 260, 746, 340, 14, conf.LIMB, ring=conf.OUTLINE, width=6)
 
-
-# ---------------------------------------------------------------- layer 6
-def draw_steam(d):
-    """Steam curls rising from the cup."""
-    import math
-
+    # layer 6: steam curls rising from the cup
     for sx, phase in ((468, 0.0), (512, 1.6), (556, 3.1)):
         pts = []
         for t in range(0, 51, 4):
-            y = 560 - t * 2.0
-            x = sx + math.sin(phase + t / 8.0) * 16
-            pts.append((x, y))
-        d.line(pts, fill="#cfc4ee", width=9, joint="curve")
+            pts.append((sx + math.sin(phase + t / 8.0) * 16, 560 - t * 2.0))
+        curve(pts, 9, conf.STEAM)
+
+    # layer 7: mug — handle first so its tips tuck behind the mug wall
+    arc(660, 646, 60, 66, -80, 120, 26, conf.MUG_RIM)
+    arc(660, 646, 60, 66, -80, 120, 12, conf.MUG)
+    rrect(404, 548, 620, 740, 36, conf.MUG, ring=conf.MUG_RIM, width=8)
+    ellipse(512, 563, 92, 23, conf.COFFEE, ring=conf.MUG_RIM, width=6)
+    ellipse(512, 561, 74, 13, conf.CREMA)
+
+    # layer 8: stubby hands gripping the cup sides (topmost)
+    ellipse(402, 630, 34, 34, conf.HAND, ring=conf.OUTLINE, width=7)
+    ellipse(622, 630, 34, 34, conf.HAND, ring=conf.OUTLINE, width=7)
 
 
-# ---------------------------------------------------------------- layer 7
-def draw_mug(d):
-    """Mug of coffee cradled in front of the belly (drawn on top of steam)."""
-    # handle first, so its tips tuck behind the mug body
-    d.arc([600, 580, 720, 712], start=-80, end=120, fill="#5a4632", width=26)   # handle outline
-    d.arc([600, 580, 720, 712], start=-80, end=120, fill="#f2e9da", width=12)   # handle fill
-    rr(d, [404, 548, 620, 740], 36, "#f2e9da", outline="#5a4632", width=8)      # mug body
-    d.ellipse([420, 540, 604, 586], fill="#6f4a2a", outline="#5a4632", width=6) # coffee top
-    d.ellipse([438, 548, 586, 574], fill="#8a5a33")                             # crema
+# ------------------------------------------------------------ PNG encoding
+def downsample():
+    """Average the 2x supersampled canvas down to S x S RGB rows."""
+    rows = []
+    for y in range(Config.S):
+        a = canvas[y * Config.SS]
+        b = canvas[y * Config.SS + 1]
+        row = bytearray(Config.S * 3)
+        for x in range(Config.S):
+            i = x * 6
+            j = x * 3
+            row[j] = (a[i] + a[i + 3] + b[i] + b[i + 3]) >> 2
+            row[j + 1] = (a[i + 1] + a[i + 4] + b[i + 1] + b[i + 4]) >> 2
+            row[j + 2] = (a[i + 2] + a[i + 5] + b[i + 2] + b[i + 5]) >> 2
+        rows.append(b"\x00" + bytes(row))
+    return b"".join(rows)
 
 
-# ---------------------------------------------------------------- layer 8
-def draw_hands(d):
-    """Stubby hands gripping the cup sides (topmost layer)."""
-    d.ellipse([368, 596, 436, 664], fill=CONF.HAND, outline=CONF.OUTLINE, width=7)
-    d.ellipse([588, 596, 656, 664], fill=CONF.HAND, outline=CONF.OUTLINE, width=7)
+def png_bytes():
+    """Encode the finished image as a deterministic PNG byte string."""
 
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
 
-LAYERS = (draw_backdrop, draw_feet, draw_body, draw_arms,
-          draw_head, draw_steam, draw_mug, draw_hands)
+    ihdr = struct.pack(">IIBBBBB", Config.S, Config.S, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(downsample(), 9))
+            + chunk(b"IEND", b""))
 
 
 def main():
-    img = Image.new("RGB", (CONF.S, CONF.S), CONF.BG)
-    d = ImageDraw.Draw(img)
-    for layer in LAYERS:
-        layer(d)
-    os.makedirs(CONF.OUT_DIR, exist_ok=True)
-    img.save(os.path.join(CONF.OUT_DIR, "entry.png"), "PNG", optimize=True)
+    draw()
+    os.makedirs(Config.OUT_DIR, exist_ok=True)
+    with open(os.path.join(Config.OUT_DIR, "entry.png"), "wb") as f:
+        f.write(png_bytes())
 
 
 if __name__ == "__main__":

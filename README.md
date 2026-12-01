@@ -17,11 +17,15 @@ at thumbnail size.
 
 ## How it works
 
-`main.py` renders everything with Pillow — pure drawing, no assets, no
-fonts, no network — and writes the image to `$OUTPUT_DIR/entry.png`
-(default `/output`, created automatically if missing). Layers go strictly
-back to front: backdrop glow → floor → feet/shadow → body → arms → head →
-steam → mug (handle first, so it tucks behind the mug wall) → hands on top.
+`main.py` is a single-file renderer built on the standard library only
+(`math`, `os`, `struct`, `zlib`) — no third-party packages, no assets, no
+fonts, no network. A 2x-supersampled software rasterizer (row spans, ellipse
+scanlines, rounded rectangles, disc-stamped arcs and curves) draws the scene
+back to front, the canvas is box-downsampled to 1024x1024, and a
+deterministic PNG encoder writes the result to `$OUTPUT_DIR/entry.png`
+(default `/output`, created automatically if missing). Layer order:
+backdrop/floor → feet/shadow → body → arms → head → steam → mug (handle
+first, so it tucks behind the mug wall) → hands on top.
 
 The renderer is fully deterministic: running it twice produces
 byte-identical PNGs (no randomness, no timestamps).
@@ -29,7 +33,7 @@ byte-identical PNGs (no randomness, no timestamps).
 ## Run
 
 ```bash
-python3 main.py   # needs Pillow
+python3 main.py          # stdlib only — nothing to install
 ls /output/entry.png
 ```
 
