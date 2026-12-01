@@ -52,3 +52,46 @@ pass (visual score 9/10).
   no timestamps — two runs write byte-identical bytes.
 - `$OUTPUT_DIR` is honoured (default `/output`) and created if missing.
 - Output is a 1024x1024 RGB PNG, ~14 KB with `optimize=True`.
+
+## Restructuring session (2026-12-01)
+
+`main.py` was rewritten twice in this session — **code structure only;
+every coordinate, color, and layer order is unchanged** and the rendered
+PNG is byte-identical to the pre-refactor output.
+
+### Write 1 — extract layers into functions
+- Each drawing phase moved out of `main()` into its own function:
+  `draw_backdrop`, `draw_feet`, `draw_body`, `draw_arms`, `draw_head`,
+  `draw_steam`, `draw_mug`, `draw_hands`; `main()` now just creates the
+  canvas, calls the layers in order, and saves.
+
+### Write 2 — centralize constants + explicit layer registry
+- Added `class Config` holding canvas size, background, and the shared
+  palette (`BODY`, `BODY_LIGHT`, `FACE`, `LIMB`, `HAND`, `OUTLINE`,
+  `DARK`); one-off accent colors stay inline at their draw sites.
+- Added a `LAYERS` tuple so the back-to-front draw order is explicit and
+  auditable; `main()` iterates it.
+- `os.makedirs(OUT_DIR)` moved inside `main()` — no import-time side
+  effects.
+- Module docstring now documents the 8-layer draw order.
+
+### Verification
+
+Rendered the original (baseline) and the rewritten file (two runs):
+
+```
+sha256(entry.png) = c9027ddf5fa623c626c1aaa043a1511f2a4ac4f69df46d0e60fac61bae63e071
+```
+
+- Baseline vs. write 1: byte-identical ✅
+- Baseline vs. write 2: byte-identical ✅
+- Write 2, run A vs. run B: byte-identical ✅ (deterministic confirmed)
+
+### Restructuring gotchas
+
+- Steam must render **before** the mug; mug edges overlap the `joint="curve"`
+  polyline correctly only in that order.
+- Handle arcs render before the mug body so their tips tuck behind it.
+- Hands are the topmost layer so they grip the mug edges.
+- Future tweaks: change values in `Config` only; never shuffle `LAYERS`
+  or occlusion/highlight ordering breaks.
